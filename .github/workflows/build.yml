@@ -1,3 +1,4 @@
+
 name: Build Fluffy APK
 
 on:
@@ -6,7 +7,8 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+
     steps:
       - uses: actions/checkout@v4
 
@@ -15,14 +17,27 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      - name: Prepare Android SDK
+        shell: bash
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          MANAGER=$(find "$SDK/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+          test -n "$MANAGER"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          set +o pipefail
+          yes | "$MANAGER" --sdk_root="$SDK" --licenses > /dev/null
+          set -o pipefail
+          "$MANAGER" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
       - name: Create Fluffy
         run: |
           mkdir -p app/src/main/java/com/fluffy/assistant
+
           cat > settings.gradle <<'EOF'
           pluginManagement {
               repositories {
@@ -45,9 +60,11 @@ jobs:
           plugins {
               id 'com.android.application' version '8.7.3'
           }
+
           android {
               namespace 'com.fluffy.assistant'
               compileSdk 35
+
               defaultConfig {
                   applicationId 'com.fluffy.assistant'
                   minSdk 23
@@ -55,14 +72,21 @@ jobs:
                   versionCode 1
                   versionName '1.0'
               }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
           }
           EOF
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <application android:label="Fluffy"
+              <application
+                  android:label="Fluffy"
                   android:theme="@android:style/Theme.Material.NoActionBar">
-                  <activity android:name=".MainActivity"
+                  <activity
+                      android:name=".MainActivity"
                       android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -84,17 +108,20 @@ jobs:
           import android.widget.*;
           import android.view.Gravity;
           import java.util.Locale;
+          import java.util.ArrayList;
 
           public class MainActivity extends Activity {
+
               TextView status;
 
               @Override
               public void onCreate(Bundle b) {
                   super.onCreate(b);
+
                   LinearLayout layout = new LinearLayout(this);
-                  layout.setOrientation(1);
+                  layout.setOrientation(LinearLayout.VERTICAL);
                   layout.setGravity(Gravity.CENTER);
-                  layout.setPadding(32,32,32,32);
+                  layout.setPadding(32, 32, 32, 32);
                   layout.setBackgroundColor(0xFF101827);
 
                   TextView title = new TextView(this);
@@ -113,72 +140,119 @@ jobs:
                   button.setText("Vorbeste cu Fluffy");
                   layout.addView(button);
                   button.setOnClickListener(v -> listen());
+
                   setContentView(layout);
               }
 
               void listen() {
                   Intent i = new Intent(
                       RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+
+                  i.putExtra(
+                      RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                       RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,"ro-RO");
+
+                  i.putExtra(
+                      RecognizerIntent.EXTRA_LANGUAGE, "ro-RO");
+
                   try {
-                      startActivityForResult(i,1);
-                  } catch(Exception e) {
-                      status.setText("Recunoasterea vocala nu este disponibila.");
+                      startActivityForResult(i, 1);
+                  } catch (Exception e) {
+                      status.setText(
+                          "Recunoasterea vocala nu este disponibila.");
                   }
               }
 
               @Override
-              protected void onActivityResult(int r,int c,Intent d) {
-                  super.onActivityResult(r,c,d);
-                  if(r!=1 || c!=RESULT_OK || d==null) return;
-                  java.util.ArrayList<String> results =
+              protected void onActivityResult(
+                  int r, int c, Intent d) {
+
+                  super.onActivityResult(r, c, d);
+
+                  if (r != 1 || c != RESULT_OK || d == null)
+                      return;
+
+                  ArrayList<String> results =
                       d.getStringArrayListExtra(
                           RecognizerIntent.EXTRA_RESULTS);
-                  if(results==null || results.isEmpty()) return;
+
+                  if (results == null || results.isEmpty())
+                      return;
+
                   String s = results.get(0);
                   status.setText(s);
+
                   String t = s.toLowerCase(Locale.ROOT);
 
                   try {
-                      if(t.startsWith("navigheaza") ||
-                         t.startsWith("navighează")) {
-                          String destination = s.substring(10).trim();
-                          destination = destination.replaceFirst(
-                              "(?i)^la\\s+", "");
-                          startActivity(new Intent(Intent.ACTION_VIEW,
-                              Uri.parse("google.navigation:q="+
-                              Uri.encode(destination))));
-                      } else if(t.startsWith("suna") ||
-                                t.startsWith("sună")) {
-                          String number = s.replaceAll("[^0-9+]","");
-                          startActivity(new Intent(Intent.ACTION_DIAL,
-                              Uri.parse("tel:"+number)));
-                      } else if(t.contains("youtube")) {
-                          startActivity(new Intent(Intent.ACTION_VIEW,
+                      if (t.startsWith("navigheaza") ||
+                          t.startsWith("navighează")) {
+
+                          String destination =
+                              s.substring(10).trim();
+
+                          destination =
+                              destination.replaceFirst(
+                                  "(?i)^la\\s+", "");
+
+                          if (destination.isEmpty()) {
+                              status.setText("Spune destinatia.");
+                              return;
+                          }
+
+                          startActivity(new Intent(
+                              Intent.ACTION_VIEW,
+                              Uri.parse("google.navigation:q=" +
+                                  Uri.encode(destination))));
+
+                      } else if (t.startsWith("suna") ||
+                                 t.startsWith("sună")) {
+
+                          String number =
+                              s.replaceAll("[^0-9+]", "");
+
+                          if (number.isEmpty()) {
+                              status.setText("Spune numarul de telefon.");
+                              return;
+                          }
+
+                          startActivity(new Intent(
+                              Intent.ACTION_DIAL,
+                              Uri.parse("tel:" + number)));
+
+                      } else if (t.contains("youtube")) {
+
+                          startActivity(new Intent(
+                              Intent.ACTION_VIEW,
                               Uri.parse("https://www.youtube.com")));
-                      } else if(t.contains("google")) {
-                          startActivity(new Intent(Intent.ACTION_VIEW,
+
+                      } else if (t.contains("google")) {
+
+                          startActivity(new Intent(
+                              Intent.ACTION_VIEW,
                               Uri.parse("https://www.google.com")));
+
                       } else {
-                          status.setText("Comanda: "+s+
-                              "\nIncearca navigheaza la Craiova.");
+
+                          status.setText(
+                              "Comanda: " + s +
+                              "\nIncearca: navigheaza la Craiova.");
                       }
-                  } catch(Exception e) {
-                      status.setText("Comanda nu a putut fi executata.");
+
+                  } catch (Exception e) {
+                      status.setText(
+                          "Comanda nu a putut fi executata.");
                   }
               }
           }
           EOF
 
       - name: Compile APK
-        run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-          gradle assembleDebug
+        run: gradle --no-daemon assembleDebug
 
       - name: Upload Fluffy APK
         uses: actions/upload-artifact@v4
         with:
           name: Fluffy-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
